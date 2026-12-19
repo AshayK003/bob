@@ -18,7 +18,13 @@ def last_name(src):
     return name
 
 
-REPS = int(os.environ.get("REPS", "5"))
+try:
+    REPS = max(1, int(os.environ.get("REPS", "5")))
+except ValueError:
+    print("REPS must be an integer", file=sys.stderr)
+    raise SystemExit(2)
+# Same knob bench/fuzz.py uses; bench/tests.sh exports FUZZ_TIMEOUT=5.
+TIMEOUT = float(os.environ.get("FUZZ_TIMEOUT", "10"))
 
 
 def run(binary, path):
@@ -26,11 +32,18 @@ def run(binary, path):
     best = None
     times = []
     for _ in range(REPS):
-        out = subprocess.run([binary, "eval", "--json", path], capture_output=True, text=True)
+        try:
+            out = subprocess.run([binary, "eval", "--json", path], capture_output=True, text=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "timeout after %gs" % TIMEOUT}
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
         try:
             d = json.loads(out.stdout)
         except Exception:
             return {"ok": False, "error": out.stderr[-300:]}
+        if not isinstance(d, dict):
+            return {"ok": False, "error": "unexpected output: %r" % out.stdout[:300]}
         times.append(d.get("elapsed_ms", 0.0))
         best = d
     best["elapsed_ms"] = statistics.median(times)
